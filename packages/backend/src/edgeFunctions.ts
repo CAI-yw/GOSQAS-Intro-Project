@@ -7,9 +7,10 @@
 
 import {
   StorageSharedKeyCredential,
-  BlobServiceClient,
   ContainerClient,
 } from "@azure/storage-blob";
+import "./functions/storeData";
+import "./functions/retrieveData";
 
 const accountName = process.env["AZURE_STORAGE_ACCOUNT_NAME"];
 const accountKey = process.env["AZURE_STORAGE_ACCOUNT_KEY"];
@@ -35,7 +36,32 @@ const containerClient = new ContainerClient(
   sharedKeyCredential
 );
 
-// Function to store data in Azure Blob Storage
+async function ensureContainer(): Promise<void> {
+  try {
+    await containerClient.createIfNotExists();
+  } catch {}
+}
+
+async function streamToString(
+  readable: NodeJS.ReadableStream
+): Promise<string> {
+  const chunks: Buffer[] = [];
+  for await (const chunk of readable) {
+    chunks.push(typeof chunk === "string" ? Buffer.from(chunk) : chunk);
+  }
+  return Buffer.concat(chunks).toString("utf8");
+}
+
+export interface UserRecordRaw {
+  name: string;
+  date_of_birth: Date;
+  sex: string;
+  address: string;
+  phone_number: number;
+  blobName?: string;
+  updatedAt?: string;
+}
+
 export async function storeData(
   blobName: string,
   data: {
@@ -54,4 +80,38 @@ export async function storeData(
   } catch (error) {
     console.error("Error storing data:", error);
   }
+}
+
+export async function fetchAllUsers(): Promise<UserRecordRaw[]> {
+  await ensureContainer();
+
+  const out: UserRecordRaw[] = [];
+  for await (const item of containerClient.listBlobsFlat()) {
+    const blobName = item.name;
+    const blob = containerClient.getBlockBlobClient(blobName);
+    const resp = await blob.download(0);
+
+    const raw = await streamToString(resp.readableStreamBody!);
+    const obj = JSON.parse(raw) as Omit<
+      UserRecordRaw,
+      "blobName" | "updatedAt"
+    >;
+
+    out.push({
+      ...obj,
+      blobName,
+      updatedAt: (item.properties.lastModified ?? new Date()).toISOString(),
+    });
+  }
+
+  out.sort((a, b) => (b.updatedAt! > a.updatedAt! ? 1 : -1));
+  return out;
+}
+
+export async function fetchUsersByName(name: string): Promise<UserRecordRaw[]> {
+  const needle = name.trim().toLowerCase();
+  if (!needle) return [];
+
+  const all = await fetchAllUsers();
+  return all.filter((r) => (r.name ?? "").toLowerCase().includes(needle));
 }

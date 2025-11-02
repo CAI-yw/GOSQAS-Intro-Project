@@ -1,3 +1,13 @@
 c:azurite/
 
 .env
+
+# --- Azurite local emulator files ---
+AzuriteConfig/
+__blobstorage__/
+__azurite_db_*.json
+
+# If someone runs azurite from parent folder
+*/AzuriteConfig/
+*/__blobstorage__/
+*/__azurite_db_*.json
